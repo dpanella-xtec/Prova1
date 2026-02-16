@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Palanca – punts arrossegables</title>
+  <style>
+    body { font-family: system-ui, Arial, sans-serif; max-width: 860px; margin: 24px auto; padding: 0 16px; }
+    .card { border: 1px solid #ddd; border-radius: 12px; padding: 16px; margin: 16px 0; }
+    label { display: block; margin-top: 14px; }
+    input[type="range"] { width: 100%; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .big { font-size: 1.2rem; margin: 10px 0 0; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .hint { color: #555; }
+    svg { width: 100%; height: auto; display: block; touch-action: none; user-select: none; }
+    .grab { cursor: grab; }
+    .grabbing { cursor: grabbing; }
+    .tag { font-size: 14px; fill: #333; }
+  </style>
+</head>
+<body>
+
+  <h1>Simulador de palanca (arrossega C, fulcre i F)</h1>
+  <p class="hint">
+    Barra de <b>10 m</b>. Arrossega els punts (fan <b>snap</b> cada 0,5 m).
+    Perquè sigui una palanca “normal”, <b>C i F han d’estar a costats oposats</b> del fulcre.
+  </p>
+
+  <div class="card">
+    <h2>Dibuix</h2>
+
+    <svg id="svg" viewBox="0 0 1000 210" aria-label="Dibuix de palanca amb punts arrossegables">
+      <!-- Barra -->
+      <line x1="80" y1="110" x2="920" y2="110"
+            stroke="black" stroke-width="10" stroke-linecap="round"/>
+
+      <!-- Marques cada 1 m -->
+      <g id="ticks"></g>
+
+      <!-- Marques de distància -->
+      <line id="markC" x1="80" y1="80" x2="500" y2="80" stroke="black" stroke-width="2"/>
+      <line id="markF" x1="500" y1="80" x2="920" y2="80" stroke="black" stroke-width="2"/>
+
+      <!-- Etiquetes distàncies -->
+      <text id="dCLabel" x="280" y="72" text-anchor="middle" font-size="18">dC</text>
+      <text id="dFLabel" x="720" y="72" text-anchor="middle" font-size="18">dF</text>
+
+      <!-- Grup C (càrrega) arrossegable -->
+      <g id="groupC" class="grab" aria-label="Càrrega arrossegable">
+        <!-- caixeta a sobre -->
+        <rect id="rectC" x="55" y="40" width="50" height="45" fill="none" stroke="black" stroke-width="4"/>
+        <line id="stemC" x1="80" y1="85" x2="80" y2="110" stroke="black" stroke-width="4"/>
+        <text id="textC" x="80" y="32" text-anchor="middle" font-size="22">C</text>
+        <text id="posC" class="tag" x="80" y="18" text-anchor="middle">xC=0.0</text>
+      </g>
+
+      <!-- Grup F (força) arrossegable -->
+      <g id="groupF" class="grab" aria-label="Força aplicada arrossegable">
+        <line id="shaftF" x1="920" y1="30" x2="920" y2="98" stroke="black" stroke-width="6"/>
+        <polygon id="headF" points="920,116 905,93 935,93" fill="black"/>
+        <text id="textF" x="920" y="32" text-anchor="middle" font-size="22">F</text>
+        <text id="posF" class="tag" x="920" y="18" text-anchor="middle">xF=10.0</text>
+      </g>
+
+      <!-- Grup fulcre arrossegable -->
+      <g id="groupP" class="grab" aria-label="Fulcre arrossegable">
+        <polygon id="triP" points="500,110 470,170 530,170" fill="none" stroke="black" stroke-width="4"/>
+        <text id="textP" x="500" y="198" text-anchor="middle" font-size="16">Fulcre</text>
+        <text id="posP" class="tag" x="500" y="18" text-anchor="middle">xP=5.0</text>
+      </g>
+
+      <!-- Missatge curt al dibuix -->
+      <text id="msgTop" class="tag" x="500" y="205" text-anchor="middle"></text>
+    </svg>
+
+    <p class="hint">Arrossega: <b>C</b> (càrrega), <b>Fulcre</b> i <b>F</b> (força aplicada).</p>
+  </div>
+
+  <div class="card">
+    <h2>Controls</h2>
+    <label>
+      Càrrega (N): <b><span id="cargaVal">100</span></b>
+      <input id="carga" type="range" min="5" max="500" step="5" value="100">
+    </label>
+
+    <div class="grid">
+      <p>Posicions: <span class="mono" id="posVals">—</span></p>
+      <p>Distàncies: <span class="mono" id="distVals">—</span></p>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Resultats</h2>
+    <p class="big">Força necessària: <span class="mono" id="forcaNec">—</span> N</p>
+    <p class="big" id="avantatge"></p>
+    <p class="big">Tipus de palanca: <span class="mono" id="tipus">—</span></p>
+    <p class="hint">Equilibri (moments): <span class="mono">C · dC = F · dF</span> (quan C i F són a costats oposats del fulcre)</p>
+  </div>
+
+  <script>
+    // --- Model ---
+    const L = 10;     // metres
+    const STEP = 0.5; // snap
+
+    // posicions (m)
+    let xC = 0.0;   // càrrega
+    let xP = 5.0;   // fulcre
+    let xF = 10.0;  // força aplicada
+
+    // --- DOM ---
+    const carga = document.getElementById("carga");
+    const cargaVal = document.getElementById("cargaVal");
+    const posVals = document.getElementById("posVals");
+    const distVals = document.getElementById("distVals");
+    const forcaNecEl = document.getElementById("forcaNec");
+    const avantatgeEl = document.getElementById("avantatge");
+    const tipusEl = document.getElementById("tipus");
+
+    // SVG refs
+    const svg = document.getElementById("svg");
+    const ticks = document.getElementById("ticks");
+
+    const groupC = document.getElementById("groupC");
+    const rectC = document.getElementById("rectC");
+    const stemC = document.getElementById("stemC");
+    const textC = document.getElementById("textC");
+    const posC = document.getElementById("posC");
+
+    const groupF = document.getElementById("groupF");
+    const shaftF = document.getElementById("shaftF");
+    const headF = document.getElementById("headF");
+    const textF = document.getElementById("textF");
+    const posF = document.getElementById("posF");
+
+    const groupP = document.getElementById("groupP");
+    const triP = document.getElementById("triP");
+    const textP = document.getElementById("textP");
+    const posP = document.getElementById("posP");
+
+    const markC = document.getElementById("markC");
+    const markF = document.getElementById("markF");
+    const dCLabel = document.getElementById("dCLabel");
+    const dFLabel = document.getElementById("dFLabel");
+    const msgTop = document.getElementById("msgTop");
+
+    // Barra en coordenades SVG
+    const x0 = 80;
+    const x1 = 920;
+    const barPx = x1 - x0;
+
+    function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+    function snap(v, step) { return Math.round(v / step) * step; }
+
+    function xFromMeters(m) { return x0 + (m / L) * barPx; }
+    function metersFromX(x) { return ((x - x0) / barPx) * L; }
+
+    // Dibuixa ticks cada 1 m
+    function drawTicks() {
+      for (let m = 0; m <= L; m += 1) {
+        const x = xFromMeters(m);
+
+        const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+        line.setAttribute("x1", x);
+        line.setAttribute("x2", x);
+        line.setAttribute("y1", 110);
+        line.setAttribute("y2", 125);
+        line.setAttribute("stroke", "black");
+        line.setAttribute("stroke-width", "2");
+        ticks.appendChild(line);
+
+        const t = document.createElementNS("http://www.w3.org/2000/svg", "text");
+        t.setAttribute("x", x);
+        t.setAttribute("y", 145);
+        t.setAttribute("text-anchor", "middle");
+        t.setAttribute("font-size", "12");
+        t.textContent = m;
+        ticks.appendChild(t);
+      }
+    }
+
+    function setCAt(x) {
+      // C: rect 50px ample. El “centre” és x.
+      rectC.setAttribute("x", x - 25);
+      stemC.setAttribute("x1", x);
+      stemC.setAttribute("x2", x);
+      textC.setAttribute("x", x);
+      posC.setAttribute("x", x);
+    }
+
+    function setFAt(x) {
+      // F: fletxa cap avall
+      shaftF.setAttribute("x1", x);
+      shaftF.setAttribute("x2", x);
+      headF.setAttribute("points", `${x},116 ${x-15},93 ${x+15},93`);
+      textF.setAttribute("x", x);
+      posF.setAttribute("x", x);
+    }
+
+    function setPAt(x) {
+      triP.setAttribute("points", `${x},110 ${x-30},170 ${x+30},170`);
+      textP.setAttribute("x", x);
+      posP.setAttribute("x", x);
+    }
+
+    function leverType(a, b, c) {
+      // a=xC, b=xP, c=xF
+      // qui queda "al mig"?
+      const min = Math.min(a, b, c);
+      const max = Math.max(a, b, c);
+
+      // si algun coincideix, no classifiquem
+      if (a === b || b === c || a === c) return "—";
+
+      // el del mig:
+      const mid = a + b + c - min - max;
+
+      if (mid === b) return "1r gènere (fulcre al mig)";
+      if (mid === a) return "2n gènere (càrrega al mig)";
+      if (mid === c) return "3r gènere (força al mig)";
+      return "—";
+    }
+
+    function update() {
+      const C = Number(carga.value);
+
+      // Snap i límits finals (per si de cas)
+      xC = clamp(snap(xC, STEP), 0, L);
+      xP = clamp(snap(xP, STEP), 0, L);
+      xF = clamp(snap(xF, STEP), 0, L);
+
+      // Mostrar valors controls
+      cargaVal.textContent = C;
+      posVals.textContent = `xC=${xC.toFixed(1)} · xP=${xP.toFixed(1)} · xF=${xF.toFixed(1)}`;
+
+      // Distàncies respecte fulcre
+      const dC = Math.abs(xC - xP);
+      const dF = Math.abs(xF - xP);
+      distVals.textContent = `dC=${dC.toFixed(1)} m · dF=${dF.toFixed(1)} m`;
+
+      // Tipus palanca (independent de si estan a la mateixa banda)
+      tipusEl.textContent = leverType(xC, xP, xF);
+
+      // Actualitza dibuix
+      const pxC = xFromMeters(xC);
+      const pxP = xFromMeters(xP);
+      const pxF = xFromMeters(xF);
+
+      setCAt(pxC);
+      setPAt(pxP);
+      setFAt(pxF);
+
+      posC.textContent = `xC=${xC.toFixed(1)} m`;
+      posP.textContent = `xP=${xP.toFixed(1)} m`;
+      posF.textContent = `xF=${xF.toFixed(1)} m`;
+
+      // Marques (sempre entre punt i fulcre)
+      const leftC = Math.min(pxC, pxP);
+      const rightC = Math.max(pxC, pxP);
+      const leftF = Math.min(pxF, pxP);
+      const rightF = Math.max(pxF, pxP);
+
+      markC.setAttribute("x1", leftC);
+      markC.setAttribute("x2", rightC);
+      markF.setAttribute("x1", leftF);
+      markF.setAttribute("x2", rightF);
+
+      dCLabel.setAttribute("x", (leftC + rightC) / 2);
+      dFLabel.setAttribute("x", (leftF + rightF) / 2);
+      dCLabel.textContent = `dC = ${dC.toFixed(1)} m`;
+      dFLabel.textContent = `dF = ${dF.toFixed(1)} m`;
+
+      // Validacions
+      if (dC === 0 || dF === 0) {
+        forcaNecEl.textContent = "—";
+        avantatgeEl.textContent = "⚠️ Mou els punts: el fulcre no pot coincidir amb C ni amb F.";
+        msgTop.textContent = "Mou els punts perquè no coincideixin.";
+        return;
+      }
+
+      // Comprovem si C i F són a costats oposats del fulcre
+      const oppositeSides = (xC - xP) * (xF - xP) < 0;
+
+      if (!oppositeSides) {
+        forcaNecEl.textContent = "—";
+        avantatgeEl.textContent = "⚠️ Posa C i F a costats oposats del fulcre per calcular una palanca “normal”.";
+        msgTop.textContent = "C i F han d’estar a costats oposats del fulcre.";
+        return;
+      }
+
+      // Càlcul força necessària per equilibrar
+      const Fneeded = (C * dC) / dF;
+      forcaNecEl.textContent = Fneeded.toFixed(1);
+
+      if (Fneeded < C) {
+        avantatgeEl.textContent = "✅ Hi ha avantatge mecànic (F < C).";
+        msgTop.textContent = "Avantatge mecànic ✅";
+      } else if (Fneeded > C) {
+        avantatgeEl.textContent = "❌ No hi ha avantatge mecànic (F > C).";
+        msgTop.textContent = "Sense avantatge ❌";
+      } else {
+        avantatgeEl.textContent = "➖ Sense avantatge mecànic (F = C).";
+        msgTop.textContent = "F = C";
+      }
+    }
+
+    // --- Dragging (pointer) ---
+    let dragging = null; // "C" | "P" | "F" | null
+
+    function getLocalPoint(evt) {
+      const pt = svg.createSVGPoint();
+      pt.x = evt.clientX;
+      pt.y = evt.clientY;
+      const ctm = svg.getScreenCTM();
+      return pt.matrixTransform(ctm.inverse());
+    }
+
+    function setCursorState(group, isDown) {
+      group.classList.toggle("grabbing", isDown);
+      group.classList.toggle("grab", !isDown);
+    }
+
+    function startDrag(which, evt) {
+      dragging = which;
+      evt.preventDefault();
+
+      setCursorState(groupC, which === "C");
+      setCursorState(groupP, which === "P");
+      setCursorState(groupF, which === "F");
+
+      // captura el pointer per arrossegar bé
+      evt.target.setPointerCapture?.(evt.pointerId);
+    }
+
+    function moveDrag(evt) {
+      if (!dragging) return;
+
+      const loc = getLocalPoint(evt);
+      let m = metersFromX(loc.x);
+      m = snap(m, STEP);
+      m = clamp(m, 0, L);
+      m = Number(m.toFixed(1));
+
+      if (dragging === "C") xC = m;
+      if (dragging === "P") xP = m;
+      if (dragging === "F") xF = m;
+
+      update();
+      evt.preventDefault();
+    }
+
+    function endDrag() {
+      dragging = null;
+      setCursorState(groupC, false);
+      setCursorState(groupP, false);
+      setCursorState(groupF, false);
+    }
+
+    // Assigna listeners
+    groupC.addEventListener("pointerdown", (e) => startDrag("C", e));
+    groupP.addEventListener("pointerdown", (e) => startDrag("P", e));
+    groupF.addEventListener("pointerdown", (e) => startDrag("F", e));
+
+    svg.addEventListener("pointermove", moveDrag);
+    window.addEventListener("pointerup", endDrag);
+    window.addEventListener("pointercancel", endDrag);
+
+    // Slider càrrega
+    carga.addEventListener("input", update);
+
+    drawTicks();
+    update();
+  </script>
+
+</body>
+</html>
